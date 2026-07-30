@@ -7,7 +7,6 @@ from dbus_next.service import (
     method,
     dbus_property
 )
-
 from dbus_next.constants import PropertyAccess
 
 
@@ -19,9 +18,9 @@ RESPONSE_UUID = "12345678-1234-5678-1234-56789abcdef2"
 BLUEZ = "org.bluez"
 
 
-# -----------------------------
-# Base DBus object
-# -----------------------------
+# ---------------------------
+# Object Manager
+# ---------------------------
 
 class Application(ServiceInterface):
 
@@ -37,39 +36,39 @@ class Application(ServiceInterface):
 
 
 
-# -----------------------------
+# ---------------------------
 # GATT Service
-# -----------------------------
+# ---------------------------
 
-class Service(ServiceInterface):
+class GattService(ServiceInterface):
 
-    def __init__(self, path, uuid):
+    def __init__(self, path):
+
         super().__init__(
             "org.bluez.GattService1"
         )
 
         self.path = path
-        self.uuid = uuid
 
 
     @dbus_property(
         access=PropertyAccess.READ
     )
-    def UUID(self):
-        return self.uuid
+    def UUID(self) -> "s":
+        return SERVICE_UUID
 
 
     @dbus_property(
         access=PropertyAccess.READ
     )
-    def Primary(self):
+    def Primary(self) -> "b":
         return True
 
 
 
-# -----------------------------
-# Characteristics
-# -----------------------------
+# ---------------------------
+# Command Notify Characteristic
+# ---------------------------
 
 class CommandCharacteristic(ServiceInterface):
 
@@ -87,7 +86,8 @@ class CommandCharacteristic(ServiceInterface):
     @dbus_property(
         access=PropertyAccess.READ
     )
-    def UUID(self):
+    def UUID(self) -> "s":
+
         return COMMAND_UUID
 
 
@@ -95,7 +95,8 @@ class CommandCharacteristic(ServiceInterface):
     @dbus_property(
         access=PropertyAccess.READ
     )
-    def Flags(self):
+    def Flags(self) -> "as":
+
         return [
             "read",
             "notify"
@@ -110,20 +111,38 @@ class CommandCharacteristic(ServiceInterface):
 
 
 
-    async def notify(self, command):
+    async def send(self, command):
 
-        data = json.dumps({
-            "command": command
-        }).encode()
-
-        self.value = list(data)
+        self.value = list(
+            json.dumps(
+                {
+                    "command": command
+                }
+            ).encode()
+        )
 
         print(
-            "Sending:",
+            "Command:",
             command
         )
 
+        # Notify would be emitted here after subscription
+        # handled by StartNotify in a full implementation
 
+
+
+    @method()
+    def StartNotify(self):
+
+        print(
+            "Notifications enabled"
+        )
+
+
+
+# ---------------------------
+# Response Write Characteristic
+# ---------------------------
 
 class ResponseCharacteristic(ServiceInterface):
 
@@ -133,12 +152,14 @@ class ResponseCharacteristic(ServiceInterface):
             "org.bluez.GattCharacteristic1"
         )
 
+        self.path = path
+
 
 
     @dbus_property(
         access=PropertyAccess.READ
     )
-    def UUID(self):
+    def UUID(self) -> "s":
 
         return RESPONSE_UUID
 
@@ -147,7 +168,7 @@ class ResponseCharacteristic(ServiceInterface):
     @dbus_property(
         access=PropertyAccess.READ
     )
-    def Flags(self):
+    def Flags(self) -> "as":
 
         return [
             "write"
@@ -162,18 +183,16 @@ class ResponseCharacteristic(ServiceInterface):
         options
     ):
 
-        message = bytes(value).decode()
-
         print(
-            "PC replied:",
-            message
+            "PC:",
+            bytes(value).decode()
         )
 
 
 
-# -----------------------------
+# ---------------------------
 # Advertisement
-# -----------------------------
+# ---------------------------
 
 class Advertisement(ServiceInterface):
 
@@ -190,7 +209,7 @@ class Advertisement(ServiceInterface):
     @dbus_property(
         access=PropertyAccess.READ
     )
-    def Type(self):
+    def Type(self) -> "s":
 
         return "peripheral"
 
@@ -199,7 +218,7 @@ class Advertisement(ServiceInterface):
     @dbus_property(
         access=PropertyAccess.READ
     )
-    def ServiceUUIDs(self):
+    def ServiceUUIDs(self) -> "as":
 
         return [
             SERVICE_UUID
@@ -210,7 +229,7 @@ class Advertisement(ServiceInterface):
     @dbus_property(
         access=PropertyAccess.READ
     )
-    def LocalName(self):
+    def LocalName(self) -> "s":
 
         return "Pi_Command_Server"
 
@@ -225,9 +244,9 @@ class Advertisement(ServiceInterface):
 
 
 
-# -----------------------------
+# ---------------------------
 # Main
-# -----------------------------
+# ---------------------------
 
 objects = {}
 
@@ -241,25 +260,20 @@ async def main():
 
     app = Application()
 
-
-    service = Service(
-        "/com/pi/service0",
-        SERVICE_UUID
+    service = GattService(
+        "/com/pi/service0"
     )
-
 
     command = CommandCharacteristic(
-        "/com/pi/service0/char0"
+        "/com/pi/service0/command"
     )
-
 
     response = ResponseCharacteristic(
-        "/com/pi/service0/char1"
+        "/com/pi/service0/response"
     )
 
-
     advertisement = Advertisement(
-        "/com/pi/advertisement0"
+        "/com/pi/advertisement"
     )
 
 
@@ -285,7 +299,7 @@ async def main():
 
 
     bus.export(
-        app.path,
+        "/com/pi",
         app
     )
 
@@ -310,17 +324,8 @@ async def main():
     )
 
 
-    await bus.request_name(
-        "com.pi.bluetooth"
-    )
-
-
     print(
-        "BLE server running"
-    )
-
-    print(
-        "Advertising as Pi_Command_Server"
+        "BLE server started"
     )
 
 
@@ -328,7 +333,7 @@ async def main():
 
         await asyncio.sleep(5)
 
-        await command.notify(
+        await command.send(
             "run_script"
         )
 
